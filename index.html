@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Minecraft-Style Jungle FPS (Three.js)</title>
+  <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.165.0/build/three.module.js",
+                "three/examples/jsm/": "https://unpkg.com/three@0.165.0/examples/jsm/"
+            }
+        }
+  </script>
+  <style>
+    :root{
+      --ui-bg: rgba(15,15,20,0.55);
+      --ui-border: rgba(255,255,255,0.12);
+      --green: #4ade80;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    html, body { height: 100%; margin: 0; background: #0b1020; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, 'Helvetica Neue', Arial; }
+    #app { height: 100%; width: 100%; overflow: hidden; position: relative; }
+
+    /* HUD */
+    .hud { position: absolute; inset: 0; pointer-events: none; }
+    .top-left { position: absolute; top: 12px; left: 12px; display: grid; gap: 8px; }
+    .card { background: var(--ui-bg); border: 1px solid var(--ui-border); backdrop-filter: blur(6px); border-radius: 14px; padding: 10px 12px; color: #e5e7eb; font-size: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+    .bar { height: 10px; width: 240px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; border: 1px solid var(--ui-border); }
+    .bar > div { height: 100%; background: linear-gradient(90deg, var(--green), #22c55e); box-shadow: inset 0 0 8px rgba(0,0,0,.35); }
+    .row { display:flex; align-items:center; gap:8px; }
+    .stat { padding: 4px 8px; border-radius: 10px; border: 1px solid var(--ui-border); background: rgba(255,255,255,0.04); }
+
+    .crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); display: grid; place-items: center; }
+    .crosshair::before, .crosshair::after { content: ""; position: absolute; background: rgba(255,255,255,0.9); }
+    .crosshair::before { width: 2px; height: 18px; }
+    .crosshair::after { width: 18px; height: 2px; }
+
+    .center-bottom { position: absolute; left: 50%; transform: translateX(-50%); bottom: 16px; display: grid; gap: 10px; justify-items: center; }
+    .ammo { font-size: 14px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--ui-border); background: var(--ui-bg); color: #fff; }
+
+    .notice { position: absolute; top: 14px; right: 14px; background: var(--ui-bg); border: 1px solid var(--ui-border); color:#cbd5e1; font-size: 12px; padding: 10px 12px; border-radius: 12px; backdrop-filter: blur(6px); }
+
+    /* Start Screen */
+    .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(1200px 600px at 50% 110%, rgba(34,197,94,0.08), transparent), linear-gradient(180deg, rgba(0,0,0,0.55), rgba(0,0,0,0.65)); color: #e5e7eb; }
+    .panel { width: min(680px, 92%); border-radius: 16px; padding: 18px; background: rgba(15,15,20,0.6); border: 1px solid var(--ui-border); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+    .panel h1 { margin: 0 0 8px; font-weight: 800; letter-spacing: .4px; font-size: 28px; }
+    .panel p { margin: 6px 0; color: #cbd5e1; line-height: 1.5; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .btn { pointer-events: auto; cursor: pointer; user-select: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; border-radius: 12px; background: #22c55e; border: none; color: #08130b; font-weight: 700; box-shadow: 0 10px 30px rgba(34,197,94,.25); transition: transform .08s ease; }
+    .btn:hover { transform: translateY(-1px); }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; background: rgba(255,255,255,0.08); border: 1px solid var(--ui-border); padding: 2px 6px; border-radius: 6px; font-size: 12px; color: #e2e8f0; }
+
+    .killfeed { position: absolute; left: 12px; bottom: 12px; display: grid; gap: 6px; font-size: 12px; color:#dbeafe; }
+    .toast { background: rgba(2,6,23,0.6); border:1px solid rgba(148,163,184,0.2); padding:6px 8px; border-radius:10px; }
+
+    /* Mobile guard */
+    @media (max-width: 900px){
+      .overlay .panel { text-align: center; }
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="hud">
+      <div class="top-left">
+        <div class="card">
+          <div style="font-weight:700; margin-bottom:6px; letter-spacing:.3px;">PLAYER</div>
+          <div class="row" style="gap:10px;">
+            <div style="width:60px; color:#94a3b8;">Health</div>
+            <div class="bar"><div id="healthFill" style="width:100%"></div></div>
+            <div id="healthText" class="stat">100</div>
+          </div>
+          <div class="row" style="gap:10px; margin-top:6px;">
+            <div style="width:60px; color:#94a3b8;">Armor</div>
+            <div class="bar" style="width:180px"><div id="armorFill" style="width:0%; background: linear-gradient(90deg, #38bdf8, #0ea5e9);"></div></div>
+            <div id="armorText" class="stat">0</div>
+          </div>
+          <div class="row" style="gap:10px; margin-top:6px;">
+            <div class="stat">Bots: <span id="botCount">0</span></div>
+            <div class="stat">Score: <span id="score">0</span></div>
+            <div class="stat">Wave: <span id="wave">1</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="crosshair"></div>
+      <div class="center-bottom">
+        <div id="ammo" class="ammo">Ammo: ∞ | Mode: <span id="fireMode">Semi</span></div>
+      </div>
+      <div class="notice">Press <span class="kbd">Esc</span> to unlock cursor • Toggle FOV <span class="kbd">F</span> • Sprint <span class="kbd">Shift</span></div>
+      <div class="killfeed" id="killfeed"></div>
+    </div>
+
+    <div id="start" class="overlay">
+      <div class="panel">
+        <h1>Voxel Jungle OPS</h1>
+        <p>A lightweight, Minecraft-style FPS built with <strong>Three.js</strong>. Explore a lush voxel jungle, fight roaming bots, and survive waves.</p>
+        <div class="grid">
+          <div class="card">
+            <div style="font-weight:700; margin-bottom:6px;">Controls</div>
+            <p><span class="kbd">WASD</span> move • <span class="kbd">Mouse</span> look • <span class="kbd">Space</span> jump • <span class="kbd">Left Click</span> shoot • <span class="kbd">R</span> reload (flavor)</p>
+            <p><span class="kbd">1</span>/<span class="kbd">2</span> fire mode • <span class="kbd">F</span> toggle FOV • <span class="kbd">M</span> toggle music • <span class="kbd">P</span> pause</p>
+          </div>
+          <div class="card">
+            <div style="font-weight:700; margin-bottom:6px;">Tips</div>
+            <p>Headshots do extra damage. Use trees and rocks as cover. Sprint to reposition, and watch the killfeed for wave intel.</p>
+          </div>
+        </div>
+        <div style="display:flex; gap:10px; margin-top:12px;">
+          <button id="playBtn" class="btn">Play</button>
+          <button id="lowBtn" class="btn" style="background:#0ea5e9; color:#031019; box-shadow: 0 10px 30px rgba(14,165,233,.25);">Low Graphics</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+    import { PointerLockControls } from 'https://unpkg.com/three@0.160.0/examples/jsm/controls/PointerLockControls.js';
+    
+
+
+    /* ============================
+       Utility: seeded noise (2D)
+    ============================ */
+    function mulberry32(a){ return function(){ let t=a += 0x6D2B79F5; t = Math.imul(t ^ t>>>15, t | 1); t ^= t + Math.imul(t ^ t>>>7, t | 61); return ((t ^ t>>>14)>>>0)/4294967296; } }
+    function makeNoise2D(seed=1337){ const rand=mulberry32(seed); const perms = new Uint8Array(512); for(let i=0;i<256;i++) perms[i]=i; for(let i=255;i>0;i--){ const j=(rand()*256)|0; [perms[i], perms[j%256]]=[perms[j%256], perms[i]]; } for(let i=0;i<256;i++) perms[i+256]=perms[i]; const grad = (hash, x, y)=>{ const h = hash & 3; return (h===0? x+y : h===1? -x+y : h===2? x-y : -x-y); }; return (x,y)=>{ const X=Math.floor(x)&255, Y=Math.floor(y)&255; x-=Math.floor(x); y-=Math.floor(y); const u=x*x*(3-2*x), v=y*y*(3-2*y); const aa=perms[X+perms[Y]], ab=perms[X+perms[Y+1]], ba=perms[X+1+perms[Y]], bb=perms[X+1+perms[Y+1]]; const x1=THREE.MathUtils.lerp(grad(aa,x,y), grad(ba,x-1,y), u); const x2=THREE.MathUtils.lerp(grad(ab,x,y-1), grad(bb,x-1,y-1), u); return (THREE.MathUtils.lerp(x1,x2,v)+1)/2; }; }
+
+    /* ============================
+       Texture factory (pixel art)
+    ============================ */
+    function makeBlockTexture(colors){
+      // colors: array of [base, light, dark]
+      const size=32; const c=document.createElement('canvas'); c.width=c.height=size; const ctx=c.getContext('2d');
+      ctx.imageSmoothingEnabled=false;
+      // checker to mimic Minecraftish noise
+      for(let y=0;y<size;y++){
+        for(let x=0;x<size;x++){
+          const choice = ((x^y)&1)?1:2;
+          ctx.fillStyle = colors[choice] || colors[0];
+          if(Math.random()<0.08) ctx.fillStyle = colors[0];
+          ctx.fillRect(x,y,1,1);
+        }
+      }
+      // subtle grid lines
+      ctx.strokeStyle='rgba(0,0,0,0.12)';
+      for(let i=0;i<=size;i+=8){ ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,size); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(size,i); ctx.stroke(); }
+      const tex=new THREE.CanvasTexture(c); tex.magFilter=THREE.NearestFilter; tex.minFilter=THREE.NearestMipMapNearestFilter; return tex;
+    }
+
+    const TEX = {
+      grass: makeBlockTexture(['#3f8c2b','#5aa832','#2c6d1d']),
+      dirt:  makeBlockTexture(['#7a4f29','#8b5b2f','#5e3d1f']),
+      wood:  makeBlockTexture(['#7c5a32','#9a6c3c','#5b4228']),
+      leaf:  makeBlockTexture(['#2e6a2e','#3f8c2b','#1f4d1f']),
+      stone: makeBlockTexture(['#767b84','#9aa0aa','#5a6069']),
+      water: makeBlockTexture(['#1e4b7a','#23649e','#153450']),
+      sand:  makeBlockTexture(['#d1b87b','#e3cf97','#b89f63']),
+      skin:  makeBlockTexture(['#c49a6c','#d4ad84','#ab8256']),
+      cloth: makeBlockTexture(['#3b82f6','#60a5fa','#2563eb']),
+    };
+
+    /* ============================
+       Scene setup
+    ============================ */
+    const app = document.getElementById('app');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87c9a5);
+
+    // Subtle fog to sell scale
+    const FOG_DENSITY = 0.028; // will be toggled for low spec
+    scene.fog = new THREE.FogExp2(0x87c9a5, FOG_DENSITY);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    app.appendChild(renderer.domElement);
+
+    const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+
+    const controls = new PointerLockControls(camera, renderer.domElement);
+
+    // --- Pointer lock helper (PATCH) ---
+    function lockPointer() {
+      if (renderer && renderer.domElement && renderer.domElement.requestPointerLock) {
+        renderer.domElement.requestPointerLock();
+      }
+    }
+
+    // Lighting
+    const hemi = new THREE.HemisphereLight(0x9bd3b0, 0x2e2b22, 0.65); scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 0.85); sun.position.set(50,100,20); sun.castShadow = true; sun.shadow.mapSize.set(2048,2048); scene.add(sun);
+
+    /* ============================
+       Voxel helpers
+    ============================ */
+    function makeBlockMaterial(tex){ return new THREE.MeshLambertMaterial({ map: tex }); }
+    const MAT = {
+      grass: makeBlockMaterial(TEX.grass), dirt: makeBlockMaterial(TEX.dirt), wood: makeBlockMaterial(TEX.wood), leaf: makeBlockMaterial(TEX.leaf), stone: makeBlockMaterial(TEX.stone), water: makeBlockMaterial(TEX.water), sand: makeBlockMaterial(TEX.sand), skin: makeBlockMaterial(TEX.skin), cloth: makeBlockMaterial(TEX.cloth)
+    };
+
+    function addVoxel(x,y,z,mat){
+      const geo = new THREE.BoxGeometry(1,1,1);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x+0.5,y+0.5,z+0.5);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    /* ============================
+       Terrain generation (noise)
+    ============================ */
+    const seed = Math.floor(Math.random()*1e9) ^ (Date.now()>>>0);
+    const n2 = makeNoise2D(seed);
+
+    const WORLD = { size: 128, maxH: 26, sea: 10 };
+    const worldGroup = new THREE.Group(); scene.add(worldGroup);
+
+    // Prebuild geometries by material for merging (performance)
+    const geometries = { grass: [], dirt: [], stone: [], sand: [], water: [] };
+
+    function terrainHeight(x,z){
+      const s=0.06; // frequency
+      const e = n2(x*s, z*s);
+      const h = Math.floor( (e*0.55 + n2((x+100)*s*2,(z-50)*s*2)*0.25 + n2((x-200)*s*4,(z+120)*s*4)*0.2) * WORLD.maxH );
+      return h;
+    }
+
+    function generateTerrain(){
+      const half=WORLD.size/2;
+      const stoneGeo = new THREE.BoxGeometry(1,1,1);
+      const dirtGeo = new THREE.BoxGeometry(1,1,1);
+      const grassGeo = new THREE.BoxGeometry(1,1,1);
+      const sandGeo = new THREE.BoxGeometry(1,1,1);
+
+      for(let x=0;x<WORLD.size;x++){
+        for(let z=0;z<WORLD.size;z++){
+          const H = terrainHeight(x,z);
+          const wx=x-half, wz=z-half;
+          const isBeach = H <= WORLD.sea + 1;
+          // Stone layers
+          for(let y=0;y<Math.max(1, H-3);y++){
+            const m = y< H-6 ? stoneGeo : dirtGeo;
+            const arr = y< H-6 ? geometries.stone : geometries.dirt;
+            const mesh = new THREE.Mesh(m);
+            mesh.position.set(wx+0.5, y+0.5, wz+0.5);
+            arr.push(mesh);
+          }
+          // Top block
+          const topGeo = isBeach? sandGeo : grassGeo;
+          const top = new THREE.Mesh(topGeo); top.position.set(wx+0.5, H+0.5, wz+0.5);
+          ;(isBeach? geometries.sand : geometries.grass).push(top);
+
+          // Water fill up to sea level
+          if(H < WORLD.sea){
+            for(let y=H+1;y<=WORLD.sea;y++){
+              const water = new THREE.Mesh(new THREE.BoxGeometry(1,1,1));
+              water.position.set(wx+0.5, y+0.5, wz+0.5);
+              geometries.water.push(water);
+            }
+          }
+        }
+      }
+
+      function mergeToMesh(parts, material){
+        const geo = new THREE.BufferGeometry();
+        const merged = THREE.BufferGeometryUtils ? THREE.BufferGeometryUtils : null;
+        // Fallback when utils aren't available: group them instead of merging
+        if(!merged){
+          const group = new THREE.Group(); parts.forEach(m=>{ m.material=material; m.castShadow=m.receiveShadow=true; group.add(m); }); return group;
+        }
+      }
+
+      // Since BufferGeometryUtils isn't imported here, group batching instead
+      function batch(parts, material){ const group=new THREE.Group(); for(const m of parts){ m.material=material; m.castShadow=m.receiveShadow=true; group.add(m);} return group; }
+      worldGroup.add(batch(geometries.stone, MAT.stone));
+      worldGroup.add(batch(geometries.dirt, MAT.dirt));
+      worldGroup.add(batch(geometries.grass, MAT.grass));
+      worldGroup.add(batch(geometries.sand, MAT.sand));
+      const waterGroup = batch(geometries.water, new THREE.MeshPhongMaterial({ map:TEX.water, transparent:true, opacity:0.75, shininess:60 }));
+      waterGroup.traverse(o=>{ if(o.isMesh){ o.receiveShadow=true; } });
+      worldGroup.add(waterGroup);
+    }
+
+    /* ============================
+       Jungle objects (trees, rocks)
+    ============================ */
+    function placeTree(x,z){
+      const baseH = terrainHeight(x+WORLD.size/2, z+WORLD.size/2);
+      const wx=x, wz=z; const y=baseH+1;
+      const height = 4 + Math.floor(Math.random()*4);
+      for(let i=0;i<height;i++) worldGroup.add(addVoxel(wx, y+i, wz, MAT.wood));
+      // canopy
+      const r = 2 + Math.floor(Math.random()*2);
+      for(let dx=-r; dx<=r; dx++) for(let dy=-r; dy<=r; dy++) for(let dz=-r; dz<=r; dz++){
+        if(dx*dx+dy*dy+dz*dz <= r*r+1){
+          if(!(dx===0 && dy<0 && dz===0)) worldGroup.add(addVoxel(wx+dx, y+height-1+dy, wz+dz, MAT.leaf));
+        }
+      }
+      // vines
+      for(let k=0;k<3;k++){
+        const vx=wx + (Math.random()<0.5? -r: r);
+        const vz=wz + (Math.random()<0.5? -r: r);
+        const len = 1 + Math.floor(Math.random()*3);
+        for(let i=0;i<len;i++) worldGroup.add(addVoxel(vx, y+height-1-i, vz, MAT.leaf));
+      }
+    }
+
+    function scatterJungle(){
+      const half=WORLD.size/2;
+      for(let i=0;i<240;i++){
+        const x = Math.floor(THREE.MathUtils.randFloatSpread(WORLD.size));
+        const z = Math.floor(THREE.MathUtils.randFloatSpread(WORLD.size));
+        const H = terrainHeight(x+half,z+half);
+        if(H>WORLD.sea+1){ if(Math.random()<0.8) placeTree(x,z); else worldGroup.add(addVoxel(x, H+1, z, MAT.stone)); }
+      }
+    }
+
+    /* ============================
+       Player & physics
+    ============================ */
+    const player = { pos: new THREE.Vector3(0, 40, 0), velY: 0, onGround: false, health: 100, armor: 0 };
+    camera.position.copy(player.pos);
+
+    const keys = new Set();
+    const input = { fire:false, mode:0 }; // 0: semi, 1:auto
+
+    const speed = { walk: 8, sprint: 13 };
+
+    function movePlayer(dt){
+      const dir = new THREE.Vector3();
+      const front = new THREE.Vector3();
+      const side = new THREE.Vector3();
+      controls.getDirection(front);
+      front.y=0; front.normalize();
+      side.copy(front).cross(new THREE.Vector3(0,1,0));
+      const run = keys.has('ShiftLeft') || keys.has('ShiftRight');
+      const v = run? speed.sprint : speed.walk;
+      if(keys.has('KeyW')) dir.add(front);
+      if(keys.has('KeyS')) dir.add(front.clone().multiplyScalar(-1));
+      if(keys.has('KeyA')) dir.add(side.clone().multiplyScalar(-1));
+      if(keys.has('KeyD')) dir.add(side);
+      if(dir.lengthSq()>0) dir.normalize().multiplyScalar(v*dt);
+      player.pos.add(dir);
+
+      // gravity & ground collision vs terrain height
+      player.velY -= 30*dt; // gravity
+      player.pos.y += player.velY*dt;
+      const groundY = terrainHeight(player.pos.x + WORLD.size/2, player.pos.z + WORLD.size/2) + 2.0; // a bit above blocks
+      if(player.pos.y < groundY){ player.pos.y = groundY; player.velY = 0; player.onGround = true; } else player.onGround=false;
+
+      camera.position.copy(player.pos);
+    }
+
+    /* ============================
+       Weapons & bullets (hitscan)
+    ============================ */
+    const raycaster = new THREE.Raycaster();
+    let lastShot=0; const fireDelay=[0.2, 0.09];
+
+    function muzzleFlash(){
+      const flash = new THREE.PointLight(0xfff2cc, 2, 8); flash.position.copy(camera.position); scene.add(flash);
+      setTimeout(()=>scene.remove(flash), 60);
+    }
+
+    function shoot(){
+      const now=performance.now()/1000;
+      if(now-lastShot < fireDelay[input.mode]) return;
+      lastShot=now; muzzleFlash();
+      const dir = new THREE.Vector3(); controls.getDirection(dir);
+      raycaster.set(camera.position.clone(), dir.clone());
+      const intersects = raycaster.intersectObjects([...botManager.hitmeshes], true);
+      if(intersects.length){ const obj=intersects[0].object; if(obj.userData && obj.userData.type==='bot') botManager.hit(obj.userData.id, intersects[0].point, intersects[0].face.normal); }
+      // tracer
+      const g=new THREE.BufferGeometry().setFromPoints([camera.position.clone(), camera.position.clone().add(dir.multiplyScalar(50))]);
+      const m=new THREE.LineBasicMaterial({ color:0xffffff }); const line=new THREE.Line(g,m); scene.add(line); setTimeout(()=>scene.remove(line), 60);
+    }
+
+    /* ============================
+       Bots (simple AI)
+    ============================ */
+    const botManager = {
+      bots: [],
+      hitmeshes: [],
+      wave: 1,
+      toSpawn: 6,
+      spawnCooldown: 0,
+      makeBot(id, x,z){
+        const y = terrainHeight(x+WORLD.size/2, z+WORLD.size/2) + 1;
+        const body = new THREE.Group();
+        // Minecraft-ish dude
+        const head = addVoxel(0,1.8,0, MAT.skin); head.scale.set(0.9,0.9,0.9);
+        const torso = addVoxel(0,1,0, MAT.cloth); torso.scale.set(1.2,1.2,0.6);
+        const leg1 = addVoxel(-0.25,0.2,0, MAT.cloth); leg1.scale.set(0.4,0.8,0.4);
+        const leg2 = addVoxel(0.25,0.2,0, MAT.cloth); leg2.scale.set(0.4,0.8,0.4);
+        const arm1 = addVoxel(-0.7,1,0, MAT.skin); arm1.scale.set(0.4,1.0,0.4);
+        const arm2 = addVoxel(0.7,1,0, MAT.skin); arm2.scale.set(0.4,1.0,0.4);
+        body.add(head, torso, leg1, leg2, arm1, arm2);
+        body.position.set(x, y, z); scene.add(body);
+
+        // hitbox
+        const hit = new THREE.Mesh(new THREE.BoxGeometry(0.9,1.8,0.6), new THREE.MeshBasicMaterial({ visible:false }));
+        hit.position.set(x, y+0.9, z); scene.add(hit);
+        hit.userData = { id, type:'bot' };
+
+        return { id, obj: body, hit, state:'wander', hp: 60, speed: 4+Math.random()*1.5, target: randomNavPoint(), t:0, fireT:0 };
+      },
+      hit(id, point, normal){
+        const bot = this.bots.find(b=>b.id===id); if(!bot) return;
+        const headY = bot.hit.position.y + 0.7; const isHead = point.y > headY;
+        bot.hp -= isHead? 80 : 34;
+        spawnDamageText(point, isHead? 'HEADSHOT' : '-34');
+        if(bot.hp<=0){
+          addKillToast('You', 'Bot #'+id);
+          this.remove(id);
+          score += 100; updateHUD();
+        }
+      },
+      remove(id){
+        const i=this.bots.findIndex(b=>b.id===id); if(i>=0){ const b=this.bots[i]; scene.remove(b.obj); scene.remove(b.hit); this.bots.splice(i,1); const j=this.hitmeshes.findIndex(m=>m.userData?.id===id); if(j>=0) this.hitmeshes.splice(j,1); }
+      },
+      update(dt){
+        // spawn logic
+        this.spawnCooldown -= dt;
+        if(this.toSpawn>0 && this.spawnCooldown<=0 && this.bots.length < 10){ this.spawnCooldown=1.2; const pos = randomEdgeSpawn(); const id=(Math.random()*1e6|0).toString(36); const b=this.makeBot(id, pos.x, pos.z); this.bots.push(b); this.hitmeshes.push(b.hit); }
+
+        for(const b of this.bots){
+          const toPlayer = player.pos.clone().sub(b.hit.position); const dist = toPlayer.length();
+          const los = dist<36 && hasLineOfSight(b.hit.position, player.pos);
+          if(los){ b.state='attack'; }
+          if(b.state==='wander'){
+            b.t += dt; const to = new THREE.Vector3(b.target.x, b.hit.position.y, b.target.z);
+            const dir = to.sub(b.hit.position).setY(0); const d=dir.length();
+            if(d<1 || b.t>5){ b.target = randomNavPoint(); b.t=0; }
+            else { dir.normalize(); b.obj.position.add(dir.clone().multiplyScalar(b.speed*dt)); b.hit.position.add(dir.clone().multiplyScalar(b.speed*dt)); }
+          } else if(b.state==='attack'){
+            // move towards player a bit and strafe
+            const dir2 = player.pos.clone().sub(b.hit.position).setY(0); const d2=dir2.length(); dir2.normalize();
+            const strafe = new THREE.Vector3(-dir2.z, 0, dir2.x).multiplyScalar(Math.sin(performance.now()/400)*0.5);
+            if(d2>8) { const step = dir2.clone().add(strafe).normalize().multiplyScalar(b.speed*1.2*dt); b.obj.position.add(step); b.hit.position.add(step); }
+            // face player
+            b.obj.lookAt(player.pos.x, b.hit.position.y, player.pos.z);
+            // fire
+            b.fireT -= dt; if(b.fireT<=0){ b.fireT = 0.65 + Math.random()*0.5; botShoot(b); }
+          }
+          // adjust Y to terrain
+          const newY = terrainHeight(b.hit.position.x + WORLD.size/2, b.hit.position.z + WORLD.size/2) + 1;
+          const dy = newY - b.obj.position.y; b.obj.position.y += dy; b.hit.position.y = b.obj.position.y + 0.9;
+        }
+
+        // wave logic
+        if(this.toSpawn===0 && this.bots.length===0){ this.wave++; this.toSpawn = 6 + this.wave*2; addKillToast('Wave', '#'+(this.wave-1)+' cleared!'); document.getElementById('wave').textContent=this.wave; }
+      }
+    };
+
+    function randomEdgeSpawn(){
+      const half=WORLD.size/2; const edge=Math.floor(Math.random()*4);
+      const x = (edge===0? -half+2 : edge===1? half-2 : Math.floor(THREE.MathUtils.randFloatSpread(WORLD.size-8)));
+      const z = (edge===2? -half+2 : edge===3? half-2 : Math.floor(THREE.MathUtils.randFloatSpread(WORLD.size-8)));
+      return { x, z };
+    }
+    function randomNavPoint(){ return new THREE.Vector3(THREE.MathUtils.randFloatSpread(WORLD.size-20), 0, THREE.MathUtils.randFloatSpread(WORLD.size-20)); }
+
+    function hasLineOfSight(from, to){
+      const dir = to.clone().sub(from).normalize();
+      raycaster.set(from.clone(), dir);
+      // naive: check terrain by sampling heights along the ray
+      const steps=24; for(let i=1;i<steps;i++){ const p=from.clone().add(dir.clone().multiplyScalar(i*2)); const h=terrainHeight(p.x+WORLD.size/2, p.z+WORLD.size/2)+1.2; if(p.y < h) return false; }
+      return true;
+    }
+
+    function botShoot(b){
+      const from = b.hit.position.clone(); const to = player.pos.clone();
+      const dir = to.clone().sub(from).normalize();
+      // tracer
+      const g=new THREE.BufferGeometry().setFromPoints([from, from.clone().add(dir.clone().multiplyScalar(50))]);
+      const m=new THREE.LineBasicMaterial({ color:0xff0000 }); const line=new THREE.Line(g,m); scene.add(line); setTimeout(()=>scene.remove(line), 80);
+      // hit check
+      const los = hasLineOfSight(from, player.pos);
+      if(los && from.distanceTo(player.pos) < 40){ damagePlayer(12); }
+    }
+
+    function spawnDamageText(pos, text){
+      const el=document.createElement('div'); el.className='toast'; el.textContent=text; document.getElementById('killfeed').appendChild(el); setTimeout(()=>el.remove(), 1600);
+    }
+
+    function addKillToast(a,b){ const el=document.createElement('div'); el.className='toast'; el.textContent=`${a} ➜ ${b}`; document.getElementById('killfeed').appendChild(el); setTimeout(()=>el.remove(), 3000); }
+
+    /* ============================
+       UI / HUD
+    ============================ */
+    let score=0; function updateHUD(){
+      const hp=Math.max(0,Math.round(player.health));
+      document.getElementById('healthText').textContent=hp;
+      document.getElementById('healthFill').style.width=hp+'%';
+      document.getElementById('armorText').textContent=player.armor;
+      document.getElementById('armorFill').style.width=player.armor+'%';
+      document.getElementById('score').textContent=score;
+      document.getElementById('botCount').textContent=botManager.bots.length + ' / ' + botManager.toSpawn;
+    }
+
+    function damagePlayer(d){
+      let remaining=d;
+      if(player.armor>0){ const absorb=Math.min(player.armor, Math.floor(d*0.6)); player.armor-=absorb; remaining -= absorb; }
+      player.health -= remaining; if(player.health<=0){ player.health=0; gameOver(); }
+      updateHUD();
+    }
+
+    function gameOver(){
+      pause=true; controls.unlock();
+      const overlay=document.getElementById('start'); overlay.style.display='grid';
+      overlay.querySelector('h1').textContent='Game Over';
+      overlay.querySelector('.panel p').innerHTML = `Score: <b>${score}</b> • Wave: <b>${botManager.wave}</b><br/>Press Play to try again.`;
+      // reset world on next Play
+    }
+
+    /* ============================
+       Build world & start
+    ============================ */
+    generateTerrain();
+    scatterJungle();
+    updateHUD();
+
+    // Ground ambient details (sun shafts like)
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(WORLD.size, WORLD.size), new THREE.MeshPhongMaterial({ color:0x335533, map:TEX.grass }));
+    plane.rotation.x = -Math.PI/2; plane.position.y = WORLD.sea - 0.5; plane.receiveShadow=true; scene.add(plane);
+
+    /* ============================
+       Input & loop
+    ============================ */
+    window.addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+    document.addEventListener('keydown', e=>{
+      keys.add(e.code);
+      if(e.code==='Space' && player.onGround){ player.velY = 10; player.onGround=false; }
+      if(e.code==='KeyF'){ camera.fov = camera.fov===75? 95 : 75; camera.updateProjectionMatrix(); }
+      if(e.code==='Digit1'){ input.mode=0; document.getElementById('fireMode').textContent='Semi'; }
+      if(e.code==='Digit2'){ input.mode=1; document.getElementById('fireMode').textContent='Auto'; }
+      if(e.code==='KeyR'){ /* flavor */ addKillToast('Reload','✔'); }
+      if(e.code==='KeyP'){ togglePause(); }
+    });
+    document.addEventListener('keyup', e=> keys.delete(e.code));
+
+    // ====== PATCHED mouse down: only fire when pointer is locked ======
+    document.addEventListener('mousedown', e=>{
+      if (document.pointerLockElement === renderer.domElement && e.button === 0) {
+        if(!paused){ input.fire=true; if(input.mode===0) shoot(); }
+      }
+    });
+    document.addEventListener('mouseup', e=> input.fire=false);
+
+    let paused=true; function togglePause(){ paused=!paused; if(paused){ controls.unlock(); document.getElementById('start').style.display='grid'; } else { document.getElementById('start').style.display='none'; controls.lock(); } }
+
+    // ====== PATCHED Play / Low Graphics to request pointer lock before starting ======
+    document.getElementById('playBtn').addEventListener('click', ()=>{
+      lockPointer();
+      startGame(false);
+    });
+    document.getElementById('lowBtn').addEventListener('click', ()=>{
+      lockPointer();
+      startGame(true);
+    });
+
+    function startGame(low){
+      // reset state
+      score=0; Object.assign(player, { pos:new THREE.Vector3(0,40,0), velY:0, onGround:false, health:100, armor:0 });
+      botManager.bots.forEach(b=>{ scene.remove(b.obj); scene.remove(b.hit); }); botManager.bots.length=0; botManager.hitmeshes.length=0; botManager.wave=1; botManager.toSpawn=6; botManager.spawnCooldown=0;
+      camera.position.copy(player.pos);
+      updateHUD();
+      // graphics opts
+      scene.fog.density = low? 0.028: FOG_DENSITY;
+      renderer.shadowMap.enabled = !low;
+      sun.castShadow = !low;
+      // start
+      paused=false; document.getElementById('start').style.display='none'; controls.lock();
+    }
+
+    let accum=0; let last=performance.now();
+    function loop(){
+      const now=performance.now(); const dt=Math.min(0.033, (now-last)/1000); last=now; accum+=dt;
+      if(!paused){
+        movePlayer(dt);
+        botManager.update(dt);
+        if(input.mode===1 && input.fire) shoot();
+        document.getElementById('botCount').textContent=botManager.bots.length + ' / ' + botManager.toSpawn;
+      }
+      renderer.render(scene, camera);
+      requestAnimationFrame(loop);
+    }
+    loop();
+
+    controls.addEventListener('lock',()=>{ paused=false; });
+    controls.addEventListener('unlock',()=>{ paused=true; });
+
+
+
+  </script>
+</body>
+</html>
